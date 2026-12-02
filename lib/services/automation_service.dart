@@ -93,9 +93,18 @@ class AutomationService {
         formattedNo = '91$formattedNo';
       }
 
-      final String targetUrlStr = baseUrl.contains('graph.facebook.com')
-          ? 'https://graph.facebook.com/v18.0/$phoneNumberId/messages'
-          : (baseUrl.isEmpty ? defaultBaseUrl : baseUrl);
+      final String targetUrlStr;
+      if (baseUrl.contains('graph.facebook.com')) {
+        targetUrlStr = 'https://graph.facebook.com/v18.0/$phoneNumberId/messages';
+      } else if (baseUrl.isEmpty) {
+        targetUrlStr = defaultBaseUrl;
+      } else if (baseUrl.contains('automate.takse.in') && !baseUrl.contains('/whatsapp-business/messages')) {
+        targetUrlStr = baseUrl.endsWith('/')
+            ? '${baseUrl}whatsapp-business/messages'
+            : '$baseUrl/whatsapp-business/messages';
+      } else {
+        targetUrlStr = baseUrl;
+      }
 
       final url = Uri.parse(targetUrlStr);
       final Map<String, dynamic> body = {
@@ -133,6 +142,12 @@ class AutomationService {
           'message': 'Success! WhatsApp test message sent to +$formattedNo.',
         };
       } else {
+        if (response.body.contains('Domain not configured')) {
+          return {
+            'success': false,
+            'message': 'Server "automate.takse.in" is not configured on Cloudflare DNS. To use Cloud API, set URL to https://graph.facebook.com/v18.0/<phone_id>/messages with your Meta Token, or tap "Test via WhatsApp App" below.',
+          };
+        }
         try {
           final respBody = jsonDecode(response.body);
           final errMsg = respBody['error']?['message'] ?? respBody['message'] ?? response.body;

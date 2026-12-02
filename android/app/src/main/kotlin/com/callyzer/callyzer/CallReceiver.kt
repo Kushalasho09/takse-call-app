@@ -1,12 +1,17 @@
 package com.callyzer.callyzer
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -79,26 +84,19 @@ class CallReceiver : BroadcastReceiver() {
                 } else {
                     "outgoing"
                 }
-
-                if (isIncoming) {
-                    if (!wasAnswered) {
-                        Log.d(TAG, "Call CUT / DECLINED / MISSED from: $savedNumber")
-                        savedNumber?.let { callerNo ->
-                            triggerAutomatedActions(context, callerNo)
-                        }
-                    } else {
-                        Log.d(TAG, "Call ended after answer")
-                    }
-                } else {
-                    Log.d(TAG, "Outgoing call ended")
-                }
+                val isMissedOrCut = isIncoming && !wasAnswered
 
                 // If callNumber is detected from intent, trigger immediately
                 if (callNumber.isNotEmpty()) {
+                    if (isMissedOrCut) {
+                        Log.d(TAG, "Call CUT / DECLINED / MISSED from: $callNumber")
+                        triggerAutomatedActions(context, callNumber)
+                    }
                     triggerPostCallDialog(context, callNumber, callType)
                 } else {
-                    // Modern Android outgoing call privacy fallback: query CallLog after brief OS write delay
+                    // Modern Android outgoing/incoming call privacy fallback: query CallLog after brief OS write delay
                     val pendingType = callType
+                    val pendingMissed = isMissedOrCut
                     val pendingResult = goAsync()
                     val appContext = context.applicationContext
                     Thread {
@@ -107,6 +105,10 @@ class CallReceiver : BroadcastReceiver() {
                             val lastNumber = getLastCallNumber(appContext)
                             Log.d(TAG, "Retrieved last call number from CallLog fallback: $lastNumber")
                             if (lastNumber.isNotEmpty()) {
+                                if (pendingMissed || pendingType == "missed") {
+                                    Log.d(TAG, "Triggering automated actions for fallback number: $lastNumber")
+                                    triggerAutomatedActions(appContext, lastNumber)
+                                }
                                 triggerPostCallDialog(appContext, lastNumber, pendingType)
                             }
                         } catch (e: Exception) {
@@ -193,18 +195,64 @@ class CallReceiver : BroadcastReceiver() {
             }
         }
 
-        // 2. Send WhatsApp Message via API
-        if (sendWhatsAppEnabled && waAccessToken.isNotEmpty()) {
-            Thread {
-                sendWhatsAppMessage(
-                    baseUrl = waBaseUrl,
-                    phoneNumberId = waPhoneNumberId,
-                    accessToken = waAccessToken,
-                    recipientNumber = incomingNumber,
-                    templateName = waTemplateName,
-                    messageText = waCustomText
-                )
-            }.start()
+        // 2. Send WhatsApp Message via API & Notification Fallback
+        if (sendWhatsAppEnabled) {
+            showCallCutWhatsAppNotification(context, incomingNumber, waCustomText)
+            if (waAccessToken.isNotEmpty()) {
+                Thread {
+                    sendWhatsAppMessage(
+                        baseUrl = waBaseUrl,
+                        phoneNumberId = waPhoneNumberId,
+                        accessToken = waAccessToken,
+                        recipientNumber = incomingNumber,
+                        templateName = waTemplateName,
+                        messageText = waCustomText
+                    )
+                }.start()
+            }
+        }
+    }
+
+    private fun showCallCutWhatsAppNotification(context: Context, phoneNumber: String, message: String) {
+        try {
+            var formattedNumber = phoneNumber.replace("[^0-9]".toRegex(), "")
+            if (formattedNumber.length == 10) {
+                formattedNumber = "91$formattedNumber"
+            }
+            val waUri = Uri.parse("https://wa.me/$formattedNumber?text=" + Uri.encode(message))
+            val waIntent = Intent(Intent.ACTION_VIEW, waUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val pendingIntent = PendingIntent.getActivity(context, formattedNumber.hashCode(), waIntent, flags)
+
+            val channelId = "call_cut_automation"
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    channelId,
+                    "Call Cut Automation",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Automated WhatsApp response for cut/missed calls"
+                }
+                notificationManager.createNotificationChannel(channel)
+            }
+
+            val notification = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle("Missed Call: $phoneNumber")
+                .setContentText("Tap to send WhatsApp: $message")
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Tap to send WhatsApp response:\n$message"))
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+
+            notificationManager.notify(formattedNumber.hashCode(), notification)
+            Log.d(TAG, "Notification posted for WhatsApp response to $phoneNumber")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error showing WhatsApp notification: ${e.message}")
         }
     }
 
@@ -241,6 +289,8 @@ class CallReceiver : BroadcastReceiver() {
 
             val targetUrl: String = if (baseUrl.contains("graph.facebook.com")) {
                 "https://graph.facebook.com/v18.0/$phoneNumberId/messages"
+            } else if (baseUrl.contains("automate.takse.in") && !baseUrl.contains("/whatsapp-business/messages")) {
+                if (baseUrl.endsWith("/")) "${baseUrl}whatsapp-business/messages" else "$baseUrl/whatsapp-business/messages"
             } else {
                 baseUrl
             }

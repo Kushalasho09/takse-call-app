@@ -408,6 +408,26 @@ class CallLogService {
       }
     });
 
+    // Compute Working Hours & Idle Time
+    int workingSecs = 0;
+    int idleSecs = 0;
+    if (logs.isNotEmpty) {
+      DateTime earliest = logs.first.timestamp;
+      DateTime latest = logs.first.timestamp;
+      for (var l in logs) {
+        if (l.timestamp.isBefore(earliest)) earliest = l.timestamp;
+        if (l.timestamp.isAfter(latest)) latest = l.timestamp;
+      }
+
+      final spanSec = latest.difference(earliest).inSeconds;
+      if (spanSec > totalSecs) {
+        workingSecs = spanSec + 300; // time span between first & last call + buffer
+      } else {
+        workingSecs = totalSecs + (logs.length * 15 * 60); // active talk time + prep
+      }
+      idleSecs = workingSecs > totalSecs ? (workingSecs - totalSecs) : 0;
+    }
+
     return CallStatsModel(
       totalCalls: logs.length,
       incomingCount: incomingCount,
@@ -420,6 +440,8 @@ class CallLogService {
       totalDurationSeconds: totalSecs,
       incomingDurationSeconds: incSecs,
       outgoingDurationSeconds: outSecs,
+      workingHoursSeconds: workingSecs,
+      idleTimeSeconds: idleSecs,
       topCallerName: topCallerName,
       topCallerNumber: topCallerNumber,
       topCallerCount: topCount,

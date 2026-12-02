@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/call_log_service.dart';
 import '../services/mobile_lead_service.dart';
 import '../services/prefs_service.dart';
 
@@ -13,6 +15,7 @@ class PostCallLeadStatusDialog extends StatefulWidget {
   final int durationSeconds;
   final int ringingSeconds;
   final VoidCallback? onSaved;
+  final String? leadId;
 
   const PostCallLeadStatusDialog({
     super.key,
@@ -22,6 +25,7 @@ class PostCallLeadStatusDialog extends StatefulWidget {
     this.durationSeconds = 0,
     this.ringingSeconds = 2,
     this.onSaved,
+    this.leadId,
   });
 
   /// Static helper to show dialog anywhere in the app
@@ -32,6 +36,7 @@ class PostCallLeadStatusDialog extends StatefulWidget {
     int durationSeconds = 0,
     int ringingSeconds = 2,
     VoidCallback? onSaved,
+    String? leadId,
   }) async {
     if (Get.isDialogOpen == true) return;
 
@@ -46,6 +51,7 @@ class PostCallLeadStatusDialog extends StatefulWidget {
           durationSeconds: durationSeconds,
           ringingSeconds: ringingSeconds,
           onSaved: onSaved,
+          leadId: leadId,
         ),
       ),
       barrierDismissible: true,
@@ -60,7 +66,7 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
   final TextEditingController _notesController = TextEditingController();
   bool _isLoading = false;
 
-  // The 4 official Callyzer Lead Statuses matching user's Image 2
+  // Complete list of Lead Statuses supported across Takse Call platform
   final List<Map<String, dynamic>> _callyzerStatuses = [
     {
       'title': 'Positive',
@@ -75,6 +81,18 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
       'icon': Icons.alarm_rounded,
     },
     {
+      'title': 'Follow Up',
+      'color': const Color(0xFF6366F1),
+      'requiresReminder': true,
+      'icon': Icons.replay_rounded,
+    },
+    {
+      'title': 'Contacted',
+      'color': const Color(0xFF3B82F6),
+      'requiresReminder': false,
+      'icon': Icons.contact_phone_rounded,
+    },
+    {
       'title': 'Negative',
       'color': const Color(0xFFEF4444),
       'requiresReminder': false,
@@ -86,11 +104,76 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
       'requiresReminder': false,
       'icon': Icons.phone_missed_rounded,
     },
+    {
+      'title': 'New Inflow',
+      'color': const Color(0xFF0EA5E9),
+      'requiresReminder': false,
+      'icon': Icons.fiber_new_rounded,
+    },
+    {
+      'title': 'Demo Scheduled',
+      'color': const Color(0xFF14B8A6),
+      'requiresReminder': true,
+      'icon': Icons.calendar_month_rounded,
+    },
+    {
+      'title': 'Quotation Sent',
+      'color': const Color(0xFF8B5CF6),
+      'requiresReminder': false,
+      'icon': Icons.receipt_long_rounded,
+    },
+    {
+      'title': 'Closed - Won',
+      'color': const Color(0xFF059669),
+      'requiresReminder': false,
+      'icon': Icons.military_tech_rounded,
+    },
+    {
+      'title': 'Closed - Lost',
+      'color': const Color(0xFFE11D48),
+      'requiresReminder': false,
+      'icon': Icons.thumb_down_rounded,
+    },
+    {
+      'title': 'Not Interested',
+      'color': const Color(0xFF6B7280),
+      'requiresReminder': false,
+      'icon': Icons.block_rounded,
+    },
   ];
+
+  // Lead Tags
+  final List<String> _availableTags = [
+    'Hot Lead',
+    'High Budget',
+    'Instagram',
+    'Urgent',
+    'Google Sheet',
+    'Enterprise Bundle',
+    'New',
+  ];
+  final Set<String> _selectedTags = {};
+
+  List<MobileLeadStatusModel> _dynamicStatuses = [];
+  List<MobileLeadTagModel> _dynamicTags = [];
+  StreamSubscription? _statusSub;
+  StreamSubscription? _tagSub;
 
   late String _selectedStatus;
   DateTime? _reminderDate;
   late String _currentTelecallerPhone;
+  String _displayName = '';
+
+  Color _parseHex(String hex, [Color fallback = const Color(0xFF3B82F6)]) {
+    try {
+      final buffer = StringBuffer();
+      if (hex.length == 6 || hex.length == 7) buffer.write('ff');
+      buffer.write(hex.replaceFirst('#', ''));
+      return Color(int.parse(buffer.toString(), radix: 16));
+    } catch (_) {
+      return fallback;
+    }
+  }
 
   @override
   void initState() {
@@ -103,22 +186,85 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
       }
     } catch (_) {}
     _currentTelecallerPhone = telecaller;
+
+    // Resolve initial display name (avoid showing raw phone number as name)
+    final rawName = widget.contactName.trim();
+    final cleanPhone = widget.phoneNumber.replaceAll(RegExp(r'[^0-9]'), '');
+    final cleanRaw = rawName.replaceAll(RegExp(r'[^0-9]'), '');
+    final isRawPhone = rawName.isEmpty ||
+        cleanRaw == cleanPhone ||
+        rawName == widget.phoneNumber.trim() ||
+        rawName.toUpperCase() == 'ASODIA KUSHAL';
+
+    if (!isRawPhone) {
+      _displayName = rawName;
+    } else {
+      final cachedName = CallLogService.resolveContactName(widget.phoneNumber);
+      final cleanCached = cachedName.replaceAll(RegExp(r'[^0-9]'), '');
+      if (cachedName.isNotEmpty && cleanCached != cleanPhone && cachedName != widget.phoneNumber) {
+        _displayName = cachedName;
+      }
+    }
+
+    _initDynamicCollections();
     _loadExistingLeadInfo();
   }
 
+  void _initDynamicCollections() {
+    try {
+      _statusSub = MobileLeadService.streamLeadStatuses().listen((statuses) {
+        if (mounted && statuses.isNotEmpty) {
+          setState(() {
+            _dynamicStatuses = statuses;
+          });
+        }
+      });
+      _tagSub = MobileLeadService.streamLeadTags().listen((tags) {
+        if (mounted && tags.isNotEmpty) {
+          setState(() {
+            _dynamicTags = tags;
+            for (final t in tags) {
+              if (!_availableTags.contains(t.name)) {
+                _availableTags.add(t.name);
+              }
+            }
+          });
+        }
+      });
+    } catch (e) {
+      debugPrint('Error loading dynamic statuses/tags in dialog: $e');
+    }
+  }
+
   Future<void> _loadExistingLeadInfo() async {
-    final existing = await MobileLeadService.getLeadByPhone(widget.phoneNumber);
+    final existing = await MobileLeadService.getLeadByPhone(widget.phoneNumber, explicitLeadId: widget.leadId);
     if (existing != null && mounted) {
       setState(() {
-        _selectedStatus = existing.status;
+        final cleanLeadPhone = widget.phoneNumber.replaceAll(RegExp(r'[^0-9]'), '');
+        final cleanExistingName = existing.name.replaceAll(RegExp(r'[^0-9]'), '');
+        if (existing.name.trim().isNotEmpty && cleanExistingName != cleanLeadPhone && existing.name.trim() != widget.phoneNumber.trim()) {
+          _displayName = existing.name.trim();
+        }
+        if (existing.status.isNotEmpty) {
+          _selectedStatus = existing.status;
+        }
         _notesController.text = existing.notes;
         _reminderDate = existing.reminderDate;
+        _selectedTags.clear();
+        _selectedTags.addAll(existing.tags);
+        for (final t in existing.tags) {
+          if (!_availableTags.contains(t)) {
+            _availableTags.add(t);
+          }
+        }
       });
     }
   }
 
   @override
   void dispose() {
+    _statusSub?.cancel();
+    _tagSub?.cancel();
     _notesController.dispose();
     super.dispose();
   }
@@ -134,17 +280,25 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
   Future<void> _saveAndProcess(String actionType) async {
     setState(() => _isLoading = true);
 
-    // If Call Back is selected and reminder is missing, pick default tomorrow 11 AM
+    // If a reminder-required status is selected and reminder is missing, pick default tomorrow 11 AM
+    final isReminderStatus = _callyzerStatuses.any((s) => s['title'] == _selectedStatus && s['requiresReminder'] == true);
     DateTime? effectiveReminder = _reminderDate;
-    if (_selectedStatus == 'Call Back' && effectiveReminder == null) {
+    if (isReminderStatus && effectiveReminder == null) {
       effectiveReminder = DateTime.now().add(const Duration(days: 1)).copyWith(hour: 11, minute: 0);
     }
 
+    final effectiveName = _displayName.isNotEmpty
+        ? _displayName
+        : (widget.contactName.isNotEmpty && widget.contactName.trim() != widget.phoneNumber.trim()
+            ? widget.contactName
+            : widget.phoneNumber);
+
     final success = await MobileLeadService.saveOrUpdateLeadStatus(
       phoneNumber: widget.phoneNumber,
-      contactName: widget.contactName,
+      contactName: effectiveName,
       status: _selectedStatus,
-      tags: [_selectedStatus],
+      explicitLeadId: widget.leadId,
+      tags: _selectedTags.toList(),
       notes: _notesController.text.trim(),
       reminderDate: effectiveReminder,
       callType: widget.callType,
@@ -223,7 +377,7 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      constraints: const BoxConstraints(maxWidth: 420),
+      constraints: BoxConstraints(maxWidth: 420, maxHeight: MediaQuery.of(context).size.height * 0.9),
       decoration: BoxDecoration(
         color: const Color(0xFF0F1117), // Deep black background matching Image 1
         borderRadius: BorderRadius.circular(18),
@@ -319,9 +473,7 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.contactName.trim().isNotEmpty
-                                ? widget.contactName.toUpperCase()
-                                : 'ASODIA KUSHAL',
+                            _displayName.isNotEmpty ? _displayName.toUpperCase() : widget.phoneNumber,
                             style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
@@ -331,11 +483,13 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            widget.phoneNumber,
-                            style: const TextStyle(fontSize: 13.5, color: Color(0xFFCBD5E1), fontWeight: FontWeight.w500),
-                          ),
+                          if (_displayName.isNotEmpty && _displayName.toUpperCase() != widget.phoneNumber.toUpperCase()) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              widget.phoneNumber,
+                              style: const TextStyle(fontSize: 13.5, color: Color(0xFFCBD5E1), fontWeight: FontWeight.w500),
+                            ),
+                          ],
                           const SizedBox(height: 3),
                           Text(
                             _formatCallDuration(),
@@ -371,91 +525,202 @@ class _PostCallLeadStatusDialogState extends State<PostCallLeadStatusDialog> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    // 4 Specific Status Chips from Image 2
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _callyzerStatuses.map((st) {
-                        final title = st['title'] as String;
-                        final color = st['color'] as Color;
-                        final isSelected = _selectedStatus == title;
+                    // Dynamic Status Chips from Web CRM & Local Presets
+                    Builder(
+                      builder: (context) {
+                        final effectiveStatuses = _dynamicStatuses.isNotEmpty
+                            ? _dynamicStatuses.map((st) => {
+                                'title': st.title,
+                                'color': _parseHex(st.colorHex, const Color(0xFF3B82F6)),
+                                'requiresReminder': st.requiresReminder,
+                              }).toList()
+                            : _callyzerStatuses;
 
-                        return InkWell(
-                          onTap: () {
-                            setState(() {
-                              _selectedStatus = title;
-                              if (st['requiresReminder'] == true && _reminderDate == null) {
-                                _reminderDate = DateTime.now().add(const Duration(days: 1)).copyWith(hour: 11, minute: 0);
-                              }
-                            });
-                          },
-                          borderRadius: BorderRadius.circular(8),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: isSelected ? color.withValues(alpha: 0.22) : const Color(0xFF181B24),
+                        return Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: effectiveStatuses.map((st) {
+                            final title = st['title'] as String;
+                            final color = st['color'] as Color;
+                            final isSelected = _selectedStatus.toLowerCase() == title.toLowerCase();
+
+                            return InkWell(
+                              onTap: () {
+                                setState(() {
+                                  _selectedStatus = title;
+                                  if (st['requiresReminder'] == true && _reminderDate == null) {
+                                    _reminderDate = DateTime.now().add(const Duration(days: 1)).copyWith(hour: 11, minute: 0);
+                                  }
+                                });
+                              },
                               borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: isSelected ? color : const Color(0xFF2C3242),
-                                width: isSelected ? 1.6 : 1,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                                ),
-                                const SizedBox(width: 7),
-                                Text(
-                                  title,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                    color: isSelected ? Colors.white : const Color(0xFF94A3B8),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: isSelected ? color.withValues(alpha: 0.22) : const Color(0xFF181B24),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: isSelected ? color : const Color(0xFF2C3242),
+                                    width: isSelected ? 1.6 : 1,
                                   ),
                                 ),
-                              ],
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      title,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                                        color: isSelected ? Colors.white : const Color(0xFF94A3B8),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
+
+                    // If status requires reminder (e.g. Call Back, Follow Up, Demo Scheduled)
+                    Builder(
+                      builder: (context) {
+                        final st = _dynamicStatuses.firstWhereOrNull((s) => s.title.toLowerCase() == _selectedStatus.toLowerCase());
+                        final requiresReminder = (st != null && st.requiresReminder) ||
+                            _selectedStatus == 'Call Back' ||
+                            _selectedStatus == 'Follow Up' ||
+                            _selectedStatus == 'Demo Scheduled';
+
+                        if (!requiresReminder) return const SizedBox.shrink();
+
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: InkWell(
+                            onTap: _pickReminderDate,
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7).withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.4)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.alarm_on_rounded, size: 16, color: Color(0xFFF59E0B)),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _reminderDate != null
+                                          ? 'Reminder: ${DateFormat('EEE, d MMM • hh:mm a').format(_reminderDate!)}'
+                                          : 'Tap to set reminder date & time',
+                                      style: const TextStyle(fontSize: 12, color: Color(0xFFFDE68A), fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  const Icon(Icons.edit_calendar_rounded, size: 14, color: Color(0xFFF59E0B)),
+                                ],
+                              ),
                             ),
                           ),
                         );
-                      }).toList(),
+                      },
                     ),
+                  ],
+                ),
+              ),
 
-                    // If Call Back is selected, show reminder picker banner (Image 2 requires reminder)
-                    if (_selectedStatus == 'Call Back') ...[
-                      const SizedBox(height: 10),
-                      InkWell(
-                        onTap: _pickReminderDate,
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF3C7).withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.4)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.alarm_on_rounded, size: 16, color: Color(0xFFF59E0B)),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _reminderDate != null
-                                      ? 'Callback: ${DateFormat('EEE, d MMM • hh:mm a').format(_reminderDate!)}'
-                                      : 'Tap to set callback reminder date & time',
-                                  style: const TextStyle(fontSize: 12, color: Color(0xFFFDE68A), fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                              const Icon(Icons.edit_calendar_rounded, size: 14, color: Color(0xFFF59E0B)),
-                            ],
+              const SizedBox(height: 16),
+
+              // Lead Tags Section (Multi-choice Dynamic from Web CRM)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.local_offer_outlined, size: 15, color: Color(0xFF10B981)),
+                        SizedBox(width: 6),
+                        Text(
+                          'Lead Tags',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFE2E8F0),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    // Multi-choice Tag Chips (Dynamic from Web CRM)
+                    Builder(
+                      builder: (context) {
+                        final effectiveTags = _dynamicTags.isNotEmpty
+                            ? _dynamicTags.map((t) => t.name).toList()
+                            : _availableTags;
+
+                        return Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: effectiveTags.map((tag) {
+                            final isSelected = _selectedTags.contains(tag);
+                            final tagModel = _dynamicTags.firstWhereOrNull((t) => t.name.toLowerCase() == tag.toLowerCase());
+                            final tagColor = tagModel != null ? _parseHex(tagModel.colorHex, const Color(0xFF10B981)) : const Color(0xFF10B981);
+
+                            return InkWell(
+                              onTap: () {
+                                setState(() {
+                                  if (isSelected) {
+                                    _selectedTags.remove(tag);
+                                  } else {
+                                    _selectedTags.add(tag);
+                                  }
+                                });
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: isSelected ? tagColor.withValues(alpha: 0.2) : const Color(0xFF181B24),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: isSelected ? tagColor : const Color(0xFF2C3242),
+                                    width: isSelected ? 1.5 : 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isSelected) ...[
+                                      Icon(Icons.check_rounded, size: 13, color: tagColor),
+                                      const SizedBox(width: 5),
+                                    ],
+                                    Text(
+                                      tag,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                        color: isSelected ? Colors.white : const Color(0xFF94A3B8),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/post_call_lead_status_dialog.dart';
 import 'call_log_service.dart';
+import 'mobile_lead_service.dart';
 
 class PostCallMonitorService with WidgetsBindingObserver {
   static final PostCallMonitorService _instance = PostCallMonitorService._internal();
@@ -11,6 +13,8 @@ class PostCallMonitorService with WidgetsBindingObserver {
 
   static const MethodChannel _channel = MethodChannel('com.callyzer.app/post_call');
   static String? lastDialedNumber;
+  static String? lastDialedName;
+  static String? lastDialedLeadId;
   static DateTime? lastDialedTime;
   static bool _isInitialized = false;
 
@@ -20,6 +24,39 @@ class PostCallMonitorService with WidgetsBindingObserver {
 
     WidgetsBinding.instance.addObserver(_instance);
     _setupMethodChannel();
+    checkAndSyncPendingLead();
+  }
+
+  /// Sync any lead status saved by Android PostCallOverlayService
+  static Future<void> checkAndSyncPendingLead() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final hasPending = prefs.getBool('pending_lead_sync') ?? false;
+      if (hasPending) {
+        final phone = prefs.getString('pending_lead_phone') ?? '';
+        final name = prefs.getString('pending_lead_name') ?? '';
+        final status = prefs.getString('pending_lead_status') ?? 'Positive';
+        final notes = prefs.getString('pending_lead_notes') ?? '';
+
+        await prefs.remove('pending_lead_sync');
+        await prefs.remove('pending_lead_phone');
+        await prefs.remove('pending_lead_name');
+        await prefs.remove('pending_lead_status');
+        await prefs.remove('pending_lead_notes');
+
+        if (phone.isNotEmpty) {
+          debugPrint('Syncing pending lead status from native overlay: $phone -> $status');
+          await MobileLeadService.saveOrUpdateLeadStatus(
+            phoneNumber: phone,
+            contactName: name,
+            status: status,
+            notes: notes,
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('Error syncing pending lead: $e');
+    }
   }
 
   /// Check whether 'Display over other apps' (SYSTEM_ALERT_WINDOW) is granted
@@ -85,21 +122,28 @@ class PostCallMonitorService with WidgetsBindingObserver {
   }
 
   /// Mark when the user initiates a phone call from the app
-  static void markOutgoingCall(String phoneNumber) {
+  static void markOutgoingCall(String phoneNumber, {String? contactName, String? leadId}) {
     lastDialedNumber = phoneNumber;
+    lastDialedName = contactName;
+    lastDialedLeadId = leadId;
     lastDialedTime = DateTime.now();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      checkAndSyncPendingLead();
       // Check if we just returned from a dialed call
       if (lastDialedNumber != null && lastDialedTime != null) {
         final elapsed = DateTime.now().difference(lastDialedTime!);
         // If dialed within the last 30 minutes
         if (elapsed.inMinutes < 30) {
           final phone = lastDialedNumber!;
+          final name = lastDialedName;
+          final leadId = lastDialedLeadId;
           lastDialedNumber = null;
+          lastDialedName = null;
+          lastDialedLeadId = null;
           lastDialedTime = null;
 
           Future.delayed(const Duration(milliseconds: 600), () async {
@@ -118,8 +162,10 @@ class PostCallMonitorService with WidgetsBindingObserver {
 
             triggerPostCallDialog(
               phoneNumber: phone,
+              contactName: name,
               callType: type,
               durationSeconds: duration,
+              leadId: leadId,
             );
           });
         }
@@ -134,9 +180,10 @@ class PostCallMonitorService with WidgetsBindingObserver {
     String callType = 'outgoing',
     int durationSeconds = 0,
     VoidCallback? onSaved,
+    String? leadId,
   }) {
-    final name = contactName?.isNotEmpty == true
-        ? contactName!
+    final name = (contactName != null && contactName.isNotEmpty && contactName.trim() != phoneNumber.trim())
+        ? contactName
         : CallLogService.resolveContactName(phoneNumber);
 
     PostCallLeadStatusDialog.show(
@@ -145,6 +192,7 @@ class PostCallMonitorService with WidgetsBindingObserver {
       callType: callType,
       durationSeconds: durationSeconds,
       onSaved: onSaved,
+      leadId: leadId,
     );
   }
 }

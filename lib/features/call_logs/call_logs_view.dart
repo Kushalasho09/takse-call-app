@@ -4,6 +4,7 @@ import '../../models/call_log_model.dart';
 import '../../utils/animated_loader.dart';
 import '../../utils/app_theme.dart';
 import '../../utils/permission_required_widget.dart';
+import '../../widgets/sync_range_dialog.dart';
 import '../routes/app_pages.dart';
 import 'call_logs_controller.dart';
 
@@ -176,45 +177,83 @@ class CallLogsView extends GetView<CallLogsController> {
                       letterSpacing: -0.5,
                     ),
                   ),
-                  Obx(() {
-                    final currentSim = controller.selectedSim.value;
-                    return GestureDetector(
-                      onTap: () => _showSimSelectorBottomSheet(context),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1E2638),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: AppColors.primary, width: 1.2),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.sim_card_outlined,
-                              size: 16,
-                              color: AppColors.primary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              currentSim.name,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
+                  Row(
+                    children: [
+                      // Sync Range Button
+                      GestureDetector(
+                        onTap: () => SyncRangeDialog.show(context),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1E2638),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppColors.primary.withAlpha(160), width: 1.2),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.cloud_sync_rounded,
+                                size: 16,
+                                color: AppColors.primary,
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                            const Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 18,
-                              color: Colors.white70,
-                            ),
-                          ],
+                              SizedBox(width: 4),
+                              Text(
+                                'Sync',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    );
-                  }),
+                      const SizedBox(width: 8),
+
+                      // SIM Selector
+                      Obx(() {
+                        final currentSim = controller.selectedSim.value;
+                        return GestureDetector(
+                          onTap: () => _showSimSelectorBottomSheet(context),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1E2638),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: AppColors.primary, width: 1.2),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.sim_card_outlined,
+                                  size: 16,
+                                  color: AppColors.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  currentSim.name,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 18,
+                                  color: Colors.white70,
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
                 ],
               ),
             ),

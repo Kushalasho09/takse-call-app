@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../services/automation_service.dart';
 
 class AutomationSettingsView extends StatefulWidget {
@@ -149,6 +150,38 @@ class _AutomationSettingsViewState extends State<AutomationSettingsView> {
       _testSuccess = res['success'] == true;
       _testStatusMessage = res['message'];
     });
+  }
+
+  Future<void> _testDirectWhatsApp() async {
+    final phone = _testPhoneCtrl.text.trim();
+    if (phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a test recipient phone number.')),
+      );
+      return;
+    }
+    var formattedNo = phone.replaceAll(RegExp(r'[^0-9]'), '');
+    if (formattedNo.length == 10) {
+      formattedNo = '91$formattedNo';
+    }
+    final text = _waTextCtrl.text.trim().isNotEmpty
+        ? _waTextCtrl.text.trim()
+        : 'Sorry, I missed your call. Will get back to you soon.';
+    final uri = Uri.parse('https://wa.me/$formattedNo?text=${Uri.encodeComponent(text)}');
+    try {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not launch WhatsApp. Please make sure WhatsApp is installed.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error opening WhatsApp: $e')),
+        );
+      }
+    }
   }
 
   @override
@@ -406,6 +439,20 @@ class _AutomationSettingsViewState extends State<AutomationSettingsView> {
                                     : const Text('Send Test'),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: _testDirectWhatsApp,
+                              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16, color: Colors.green),
+                              label: const Text('Test via WhatsApp App Directly (1-Click)'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.green,
+                                side: const BorderSide(color: Colors.green),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                              ),
+                            ),
                           ),
                           if (_testStatusMessage != null) ...[
                             const SizedBox(height: 12),

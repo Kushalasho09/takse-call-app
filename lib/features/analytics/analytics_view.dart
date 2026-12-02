@@ -140,6 +140,10 @@ class AnalyticsView extends GetView<AnalyticsController> {
         description = 'Contact with the highest cumulative total talk duration across all call logs.';
       } else if (title.contains('Average Call Duration')) {
         description = 'Average talk duration metrics computed per call and per active calling day.';
+      } else if (title.contains('Working Hours')) {
+        description = 'Total active calling work span from the first call to the last call of the period, representing your telecalling working shift.';
+      } else if (title.contains('Idle Time')) {
+        description = 'Total inactive time during your working hours when you were not on an active phone call (Working Hours minus Total Talk Time).';
       } else if (title.contains('Top Frequently Talked')) {
         description = 'Contact with whom you have communicated most frequently over the selected period.';
       }
@@ -624,6 +628,32 @@ class AnalyticsView extends GetView<AnalyticsController> {
                         ),
                         countText: '${stats.uniqueCallsCount}',
                         onTap: () => _showAnalyticsInfoDialog(context, 'Unique Calls'),
+                      ),
+
+                      // 9. Working Hours
+                      _SummaryStatCard(
+                        title: 'Working Hours',
+                        iconWidget: const Icon(
+                          Icons.hourglass_bottom_rounded,
+                          color: Color(0xFF38BDF8),
+                          size: 24,
+                        ),
+                        countText: _formatDuration(stats.workingHoursSeconds),
+                        durationText: 'Active Shift Span',
+                        onTap: () => _showAnalyticsInfoDialog(context, 'Working Hours'),
+                      ),
+
+                      // 10. Idle Time
+                      _SummaryStatCard(
+                        title: 'Idle Time',
+                        iconWidget: const Icon(
+                          Icons.hourglass_empty_rounded,
+                          color: Color(0xFFF59E0B),
+                          size: 24,
+                        ),
+                        countText: _formatDuration(stats.idleTimeSeconds),
+                        durationText: 'Wait & Inactive Time',
+                        onTap: () => _showAnalyticsInfoDialog(context, 'Idle Time'),
                       ),
                     ],
                   );

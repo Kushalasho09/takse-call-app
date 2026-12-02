@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../../services/cloud_sync_service.dart';
 import '../../services/prefs_service.dart';
 import '../../services/session_manager.dart';
 import '../../utils/app_theme.dart';
+import '../../widgets/sync_range_dialog.dart';
 import '../routes/app_pages.dart';
 
 class ProfileView extends StatefulWidget {
@@ -307,7 +309,17 @@ class _ProfileViewState extends State<ProfileView> {
                           Align(
                             alignment: Alignment.centerRight,
                             child: GestureDetector(
-                              onTap: () {},
+                              onTap: () async {
+                                final status = await Permission.ignoreBatteryOptimizations.request();
+                                if (status.isGranted) {
+                                  Get.snackbar(
+                                    'Battery Optimization',
+                                    'Battery optimization disabled. Call automation will run reliably in background!',
+                                    backgroundColor: const Color(0xFF10B981),
+                                    colorText: Colors.white,
+                                  );
+                                }
+                              },
                               child: const Text(
                                 'Disable Now',
                                 style: TextStyle(
@@ -838,8 +850,8 @@ class _ProfileViewState extends State<ProfileView> {
                   child: ElevatedButton.icon(
                     onPressed: isSyncing
                         ? null
-                        : () async {
-                            await CloudSyncService.syncCallLogsToCloud();
+                        : () {
+                            SyncRangeDialog.show(context);
                           },
                     icon: isSyncing
                         ? const SizedBox(
@@ -849,7 +861,7 @@ class _ProfileViewState extends State<ProfileView> {
                           )
                         : const Icon(Icons.cloud_upload_rounded, size: 18),
                     label: Text(
-                      isSyncing ? 'Syncing Call Logs (${(progress * 100).toInt()}%)...' : 'Sync $pending Calls to Cloud Now',
+                      isSyncing ? 'Syncing Call Logs (${(progress * 100).toInt()}%)...' : 'Sync Calls to Cloud (Select Range)',
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                     ),
                     style: ElevatedButton.styleFrom(
@@ -894,15 +906,8 @@ class _ProfileViewState extends State<ProfileView> {
                     ),
                     const SizedBox(width: 10),
                     InkWell(
-                      onTap: () async {
-                        await CloudSyncService.checkSyncStatus(forceRefresh: true);
-                        Get.snackbar(
-                          'Checked for New Calls',
-                          'Scanned phone SIM logs for any new calls',
-                          backgroundColor: const Color(0xFF1B1C22),
-                          colorText: Colors.white,
-                          duration: const Duration(seconds: 2),
-                        );
+                      onTap: () {
+                        SyncRangeDialog.show(context);
                       },
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
@@ -916,9 +921,9 @@ class _ProfileViewState extends State<ProfileView> {
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.refresh_rounded, size: 16, color: Colors.white70),
+                            Icon(Icons.sync_rounded, size: 16, color: Colors.white70),
                             SizedBox(width: 4),
-                            Text('Scan New', style: TextStyle(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.w600)),
+                            Text('Sync Range', style: TextStyle(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.w600)),
                           ],
                         ),
                       ),

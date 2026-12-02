@@ -134,7 +134,10 @@ class CloudSyncService {
   }
 
   /// Synchronizes call logs from local mobile storage to Firebase Firestore
-  static Future<int> syncCallLogsToCloud({List<CallLogItem>? providedLogs}) async {
+  static Future<int> syncCallLogsToCloud({
+    List<CallLogItem>? providedLogs,
+    Duration? rangeLimit,
+  }) async {
     if (_isSyncing) return 0;
     _isSyncing = true;
 
@@ -159,11 +162,24 @@ class CloudSyncService {
       
       // Strict Work SIM Filtering: Only sync calls that occurred on the designated official company SIM.
       // Calls from any Personal SIM are strictly excluded and never uploaded.
-      final logs = CallLogService.filterLogsByWorkSim(allLogs);
+      final workSimLogs = CallLogService.filterLogsByWorkSim(allLogs);
+      
+      // Filter by selected range (e.g. 2 days, 1 week, 1 month, 3 months, or all)
+      final List<CallLogItem> logs;
+      if (rangeLimit != null) {
+        final cutoff = DateTime.now().subtract(rangeLimit);
+        logs = workSimLogs.where((l) => l.timestamp.isAfter(cutoff)).toList();
+      } else {
+        logs = workSimLogs;
+      }
       
       if (logs.isEmpty) {
-        debugPrint('⚠️ [CloudSync] No local call logs matching Work SIM (slot: ${PrefsService.workSimSlot}). Personal calls ignored.');
+        debugPrint('⚠️ [CloudSync] No local call logs matching Work SIM / selected range. Skipping sync.');
         _isSyncing = false;
+        state.value = state.value.copyWith(
+          isSyncing: false,
+          statusMessage: 'No calls found within the selected sync range.',
+        );
         return 0;
       }
 

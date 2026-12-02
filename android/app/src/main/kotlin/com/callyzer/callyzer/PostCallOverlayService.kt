@@ -102,7 +102,7 @@ class PostCallOverlayService : Service() {
             return
         }
 
-        val contactName = getContactName(phoneNumber).ifEmpty { "ASODIA KUSHAL" }
+        val contactName = getContactName(phoneNumber)
         val telecallerPhone = getTelecallerPhone()
 
         val wmParams = WindowManager.LayoutParams(
@@ -230,17 +230,22 @@ class PostCallOverlayService : Service() {
             orientation = LinearLayout.VERTICAL
         }
 
+        val hasValidName = contactName.isNotEmpty() && !contactName.equals(phoneNumber, ignoreCase = true)
         val nameText = TextView(this).apply {
-            text = contactName.uppercase()
+            text = if (hasValidName) contactName.uppercase() else phoneNumber
             setTextColor(Color.WHITE)
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
         }
+        callerDetails.addView(nameText)
 
-        val phoneText = TextView(this).apply {
-            text = phoneNumber
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 13f
+        if (hasValidName) {
+            val phoneText = TextView(this).apply {
+                text = phoneNumber
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 13f
+            }
+            callerDetails.addView(phoneText)
         }
 
         val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
@@ -252,9 +257,6 @@ class PostCallOverlayService : Service() {
             setTextColor(Color.parseColor("#64748B"))
             textSize = 11.5f
         }
-
-        callerDetails.addView(nameText)
-        callerDetails.addView(phoneText)
         callerDetails.addView(statsText)
 
         callerRow.addView(avatar)
@@ -514,6 +516,12 @@ class PostCallOverlayService : Service() {
             editor.putString("flutter.last_lead_phone", phoneNumber)
             editor.putString("flutter.last_lead_name", name)
             editor.putString("flutter.last_lead_status", status)
+            // Flag for Flutter to immediately sync to Firestore on resume / init
+            editor.putBoolean("flutter.pending_lead_sync", true)
+            editor.putString("flutter.pending_lead_phone", phoneNumber)
+            editor.putString("flutter.pending_lead_name", name)
+            editor.putString("flutter.pending_lead_status", status)
+            editor.putString("flutter.pending_lead_notes", notes)
             editor.apply()
         } catch (e: Exception) {
             Log.e(TAG, "Error saving lead data locally: ${e.message}")
@@ -540,6 +548,20 @@ class PostCallOverlayService : Service() {
                 }
             }
         } catch (_: Exception) {}
+
+        try {
+            val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val lastPhone = prefs.getString("flutter.last_lead_phone", "") ?: ""
+            val lastName = prefs.getString("flutter.last_lead_name", "") ?: ""
+            val cleanPhone = phoneNumber.replace("[^0-9]".toRegex(), "")
+            val cleanLast = lastPhone.replace("[^0-9]".toRegex(), "")
+            if (cleanPhone.isNotEmpty() && cleanLast.isNotEmpty() && (cleanPhone.contains(cleanLast) || cleanLast.contains(cleanPhone))) {
+                if (lastName.isNotEmpty() && !lastName.equals("ASODIA KUSHAL", ignoreCase = true)) {
+                    return lastName
+                }
+            }
+        } catch (_: Exception) {}
+
         return ""
     }
 

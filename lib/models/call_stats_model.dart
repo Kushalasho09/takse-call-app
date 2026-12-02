@@ -10,6 +10,8 @@ class CallStatsModel {
   final int totalDurationSeconds;
   final int incomingDurationSeconds;
   final int outgoingDurationSeconds;
+  final int workingHoursSeconds;
+  final int idleTimeSeconds;
   final String topCallerName;
   final String topCallerNumber;
   final int topCallerCount;
@@ -26,6 +28,8 @@ class CallStatsModel {
     required this.totalDurationSeconds,
     required this.incomingDurationSeconds,
     required this.outgoingDurationSeconds,
+    this.workingHoursSeconds = 0,
+    this.idleTimeSeconds = 0,
     required this.topCallerName,
     required this.topCallerNumber,
     required this.topCallerCount,
@@ -44,6 +48,8 @@ class CallStatsModel {
       totalDurationSeconds: 0,
       incomingDurationSeconds: 0,
       outgoingDurationSeconds: 0,
+      workingHoursSeconds: 0,
+      idleTimeSeconds: 0,
       topCallerName: 'N/A',
       topCallerNumber: '',
       topCallerCount: 0,
